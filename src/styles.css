@@ -34,3 +34,4 @@ aside{z-index:4}.overlay{position:absolute;inset:0;z-index:3;background:var(--bg
 .ev{display:grid;grid-template-columns:64px 1fr auto;gap:10px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:10px 4px}.ev i{color:var(--mute);font-style:normal}
 .src{display:flex;gap:8px;align-items:center;font-size:12px;margin-bottom:4px}.src span{color:var(--mute);min-width:56px}.src em{flex:1;font-style:normal;overflow-wrap:anywhere}.src a{flex:1;overflow-wrap:anywhere}.src button{padding:0 6px}
 .evform{display:grid;grid-template-columns:1fr 1.4fr 1fr auto;gap:4px}.evform input{padding:4px 6px;font-size:12px}
+.edge.partner{stroke-width:2.5;opacity:.9}

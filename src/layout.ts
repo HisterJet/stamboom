@@ -8,16 +8,17 @@ export function layout(people: Person[], dir: Dir) {
   people.forEach(c => [c.fatherId, c.motherId].forEach(a => {
     if (a && by.has(a)) { const l = kids.get(a) || []; if (!l.includes(c)) l.push(c); kids.set(a, l); }
   }));
-  const gen = new Map<string, number>();
-  const g = (p: Person, seen = new Set<string>()): number => {
-    if (gen.has(p.id)) return gen.get(p.id)!; if (seen.has(p.id)) return 0; seen.add(p.id);
-    let v = 0; for (const a of [p.fatherId, p.motherId]) { const q = a ? by.get(a) : undefined; if (q) v = Math.max(v, g(q, seen) + 1); }
-    gen.set(p.id, v); return v;
-  };
-  people.forEach(p => g(p));
-  for (let i = 0; i < 3; i++) people.forEach(p => p.partnerIds.forEach(id => {
-    const q = by.get(id); if (q) { const m = Math.max(gen.get(p.id)!, gen.get(id)!); gen.set(p.id, m); gen.set(id, m); }
-  }));
+  // generaties: herhaal tot stabiel, zodat kinderen altijd onder beide ouders komen en partners op dezelfde rij staan
+  const gen = new Map<string, number>(people.map(p => [p.id, 0]));
+  for (let it = 0, ch = true; ch && it < people.length + 2; it++) {
+    ch = false;
+    people.forEach(p => {
+      let v = gen.get(p.id)!;
+      for (const a of [p.fatherId, p.motherId]) if (a && gen.has(a)) v = Math.max(v, gen.get(a)! + 1);
+      p.partnerIds.forEach(i => { if (gen.has(i)) v = Math.max(v, gen.get(i)!); });
+      if (v !== gen.get(p.id)) { gen.set(p.id, v); ch = true; }
+    });
+  }
   const pos = new Map<string, number>(), done = new Set<string>(); let slot = 0;
   const place = (p: Person): number => {
     if (done.has(p.id)) return pos.get(p.id)!;
@@ -37,5 +38,23 @@ export function layout(people: Person[], dir: Dir) {
     const a = pos.get(p.id)!, d = gen.get(p.id)!;
     out.set(p.id, dir === 'v' ? {x: a * (W + 28), y: d * (H + 90)} : {x: d * (W + 90), y: a * (H + 26)});
   });
+  return out;
+}
+
+/** Haalt overlappende kaarten uit elkaar. Handmatig geplaatste personen (fixed) blijven zoveel mogelijk staan. */
+export function separate(pos: Map<string, {x: number; y: number}>, fixed: Set<string>, dir: Dir) {
+  const out = new Map([...pos].map(([k, v]) => [k, {...v}])), ids = [...out.keys()];
+  const [a, b, ga, gb] = (dir === 'v' ? ['x', 'y', W + 24, H + 18] : ['y', 'x', H + 18, W + 24]) as ['x' | 'y', 'x' | 'y', number, number];
+  for (let pass = 0; pass < 4; pass++) {
+    let moved = false; ids.sort((i, j) => out.get(i)![a] - out.get(j)![a]);
+    for (let i = 0; i < ids.length; i++) {
+      const A = out.get(ids[i])!;
+      for (let j = i + 1; j < ids.length; j++) {
+        const B = out.get(ids[j])!; if (B[a] - A[a] >= ga) break;
+        if (Math.abs(B[b] - A[b]) < gb) { if (fixed.has(ids[j]) && !fixed.has(ids[i])) A[a] = B[a] - ga; else B[a] = A[a] + ga; moved = true; }
+      }
+    }
+    if (!moved) break;
+  }
   return out;
 }

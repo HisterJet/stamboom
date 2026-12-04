@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {useTree, uid} from './store';
-import {layout, W, H, Dir} from './layout';
+import {layout, separate, W, H, Dir} from './layout';
 import type {Person} from './types';
 import {full, yr, years} from './util'; import {toGedcom, fromGedcom} from './gedcom'; import {Timeline, MapView, Sources, Events} from './Views';
 
@@ -28,8 +28,10 @@ export default function App() {
     mode === 'anc' ? up(sel) : down(sel);
     return all.filter(p => s.has(p.id));
   }, [tree, mode, sel]);
-  const lay = useMemo(() => layout(vis, dir), [vis, dir]);
-  const pos = (p: Person) => drag?.id === p.id ? drag : (p.x != null && p.y != null ? {x: p.x, y: p.y} : lay.get(p.id) || {x: 0, y: 0});
+  const placed = useMemo(() => { const l = layout(vis, dir), fixed = new Set<string>();
+    vis.forEach(p => { if (p.x != null && p.y != null) { l.set(p.id, {x: p.x, y: p.y}); fixed.add(p.id); } });
+    return separate(l, fixed, dir); }, [vis, dir]);
+  const pos = (p: Person) => drag?.id === p.id ? drag : placed.get(p.id) || {x: 0, y: 0};
 
   useEffect(() => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; }, [dark]);
   useEffect(() => {
@@ -93,9 +95,9 @@ export default function App() {
     if (a?.t === 'n' && a.m && drag) upd(a.id, {x: drag.x, y: drag.y}); setDrag(null); };
 
   const hits = q.trim() ? all.filter(p => [full(p), p.nick, p.birthPlace, p.deathPlace, p.job, p.birth, p.death, ...(p.tags || [])].join(' ').toLowerCase().includes(q.toLowerCase())).slice(0, 8) : [];
-  const edge = (a: {x: number; y: number}, b: {x: number; y: number}) => dir === 'v'
-    ? `M${a.x + W / 2},${a.y + H} C${a.x + W / 2},${a.y + H + 45} ${b.x + W / 2},${b.y - 45} ${b.x + W / 2},${b.y}`
-    : `M${a.x + W},${a.y + H / 2} C${a.x + W + 45},${a.y + H / 2} ${b.x - 45},${b.y + H / 2} ${b.x},${b.y + H / 2}`;
+  const edge = (a: {x: number; y: number}, b: {x: number; y: number}) => dir === 'v'  // a = middelpunt van de ouder(s)
+    ? `M${a.x},${a.y} C${a.x},${a.y + H / 2 + 45} ${b.x + W / 2},${b.y - 45} ${b.x + W / 2},${b.y}`
+    : `M${a.x},${a.y} C${a.x + W / 2 + 45},${a.y} ${b.x - 45},${b.y + H / 2} ${b.x},${b.y + H / 2}`;
   const ids = new Set(vis.map(p => p.id));
   const inView = (o: {x: number; y: number}) => o.x + W >= -view.x / view.k - 150 && o.x <= (innerWidth - view.x) / view.k + 150 && o.y + H >= -view.y / view.k - 150 && o.y <= (innerHeight - view.y) / view.k + 150;
   const dl = (n: string, b: Blob) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = n; a.click(); };
@@ -106,7 +108,7 @@ export default function App() {
     const esc = (t: string) => t.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]!));
     let o = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0} ${y0} ${w} ${h}" width="${w}" height="${h}" font-family="Arial,sans-serif"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="#fff"/>`;
     vis.forEach(c => { const q = [c.fatherId, c.motherId].filter((x): x is string => !!x && ids.has(x)).map(x => pos(tree.people[x])); if (!q.length) return;
-      o += `<path d="${edge({x: q.reduce((s, z) => s + z.x, 0) / q.length, y: q.reduce((s, z) => s + z.y, 0) / q.length}, pos(c))}" fill="none" stroke="#999" stroke-width="1.5"/>`; });
+      o += `<path d="${edge({x: q.reduce((s, z) => s + z.x, 0) / q.length + W / 2, y: q.reduce((s, z) => s + z.y, 0) / q.length + H / 2}, pos(c))}" fill="none" stroke="#999" stroke-width="1.5"/>`; });
     vis.forEach(a => a.partnerIds.forEach(i => { if (ids.has(i) && a.id < i) { const A = pos(a), B = pos(tree.people[i]); o += `<line x1="${A.x + W / 2}" y1="${A.y + H / 2}" x2="${B.x + W / 2}" y2="${B.y + H / 2}" stroke="#3b6cf6"/>`; } }));
     vis.forEach(n => { const c = pos(n); o += `<rect x="${c.x}" y="${c.y}" width="${W}" height="${H}" rx="12" fill="#fff" stroke="#bbb"/><text x="${c.x + 14}" y="${c.y + 26}" font-size="13" font-weight="600">${esc(full(n).slice(0, 22))}</text><text x="${c.x + 14}" y="${c.y + 46}" font-size="11" fill="#777">${esc(years(n))}</text>`; });
     return o + '</svg>'; };
@@ -128,7 +130,7 @@ export default function App() {
           {hits.length > 0 && <div className="pop">{hits.map(h => <button key={h.id} onClick={() => focus(h.id)}>{full(h)} <i>{years(h)}</i></button>)}</div>}</div>
         <div className="seg">{([['all', 'Hele familie'], ['anc', 'Voorouders'], ['desc', 'Nakomelingen']] as [Mode, string][]).map(([m, l]) =>
           <button key={m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m !== 'all' && !sel ? 'Selecteer eerst een persoon' : ''}>{l}</button>)}</div>
-        <div className="seg"><button className={dir === 'v' ? 'on' : ''} onClick={() => setDir('v')}>Verticaal</button><button className={dir === 'h' ? 'on' : ''} onClick={() => setDir('h')}>Horizontaal</button></div>
+        <div className="seg"><button className={dir === 'v' ? 'on' : ''} onClick={() => { setDir('v'); reflow(); }}>Verticaal</button><button className={dir === 'h' ? 'on' : ''} onClick={() => { setDir('h'); reflow(); }}>Horizontaal</button></div>
         <button onClick={reflow}>Herindelen</button><button onClick={undo}>↶</button><button onClick={redo}>↷</button>
         <button onClick={() => setStats(true)}>Statistieken</button><select className="exp" value="" onChange={e => { ({json: exportJson, ged: exportGed, svg: exportSvg, png: exportPng, pdf: exportPdf} as Record<string, () => void>)[e.target.value]?.(); }}><option value="" disabled>Exporteer…</option><option value="json">JSON (alles)</option><option value="ged">GEDCOM</option><option value="svg">SVG</option><option value="png">PNG</option><option value="pdf">PDF</option></select>
         <label className="btn">Importeer<input type="file" accept=".json,.ged" hidden onChange={e => { importFile(e.target.files?.[0]); e.target.value = ''; }}/></label>
@@ -143,7 +145,7 @@ export default function App() {
           <rect width="100%" height="100%" fill="url(#dots)"/>
           <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
             {vis.map(c => { const ps = [c.fatherId, c.motherId].filter((x): x is string => !!x && ids.has(x)).map(x => pos(tree.people[x]));
-              if (!ps.length) return null; const a = {x: ps.reduce((s, z) => s + z.x, 0) / ps.length, y: ps.reduce((s, z) => s + z.y, 0) / ps.length};
+              if (!ps.length) return null; const a = {x: ps.reduce((s, z) => s + z.x, 0) / ps.length + W / 2, y: ps.reduce((s, z) => s + z.y, 0) / ps.length + H / 2};
               const cp = pos(c); if (!inView(cp) && !inView(a)) return null; return <path key={'e' + c.id} d={edge(a, cp)} className="edge"/>; })}
             {vis.flatMap(a => [...a.partnerIds.map(i => [i, 0] as const), ...a.exIds.map(i => [i, 1] as const)]
               .filter(([i]) => ids.has(i) && (a.id < i || !tree.people[i].partnerIds.includes(a.id) && !tree.people[i].exIds.includes(a.id)))
