@@ -36,3 +36,5 @@ aside{z-index:4}.overlay{position:absolute;inset:0;z-index:3;background:var(--bg
 .evform{display:grid;grid-template-columns:1fr 1.4fr 1fr auto;gap:4px}.evform input{padding:4px 6px;font-size:12px}
 .edge.partner{stroke-width:2.5;opacity:.9}
 .edge{stroke-linejoin:round;stroke-linecap:round}
+.app{user-select:none;-webkit-user-select:none}input,textarea,select{user-select:text;-webkit-user-select:text}
+.empty button{pointer-events:auto;background:var(--acc);color:#fff;border:0;padding:9px 16px}
