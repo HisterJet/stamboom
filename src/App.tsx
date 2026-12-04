@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {useTree, uid} from './store';
+import {useTree, uid, clean} from './store';
 import {layout, separate, W, H, Dir} from './layout';
 import type {Person} from './types';
 import {full, yr, years} from './util'; import {toGedcom, fromGedcom} from './gedcom'; import {Timeline, MapView, Sources, Events} from './Views';
@@ -133,7 +133,7 @@ export default function App() {
     im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s); };
   const exportPdf = () => { const w = open(''); if (!w) return; w.document.write('<style>@page{margin:10mm}svg{width:100%;height:auto}</style>' + svgStr()); w.document.close(); w.print(); };
   const importFile = async (f?: File) => { if (!f) return; const txt = await f.text();
-    try { if (/\.ged$/i.test(f.name)) commit(() => fromGedcom(txt)); else { const t = JSON.parse(txt); if (t.people) commit(() => t); else throw 0; } } catch { alert('Dit bestand kon niet worden gelezen als JSON of GEDCOM.'); } };
+    try { if (/\.ged$/i.test(f.name)) commit(() => clean(fromGedcom(txt))); else { const t = JSON.parse(txt); if (t.people) commit(() => clean(t)); else throw 0; } } catch { alert('Dit bestand kon niet worden gelezen als JSON of GEDCOM.'); } };
 
   const p = sel ? tree.people[sel] : undefined;
   return (
