@@ -100,6 +100,17 @@ export default function App() {
     : `M${a.x},${a.y} C${a.x + W / 2 + 45},${a.y} ${b.x - 45},${b.y + H / 2} ${b.x},${b.y + H / 2}`;
   const ids = new Set(vis.map(p => p.id));
   const inView = (o: {x: number; y: number}) => o.x + W >= -view.x / view.k - 150 && o.x <= (innerWidth - view.x) / view.k + 150 && o.y + H >= -view.y / view.k - 150 && o.y <= (innerHeight - view.y) / view.k + 150;
+  // Stamboomlijnen: vanuit het midden van de ouders één lijn omlaag, dan een horizontale lijn, dan korte lijnen naar elk kind
+  const famEdges = () => { const g = new Map<string, {ps: Person[]; ks: Person[]}>();
+    vis.forEach(c => { const ps = [c.fatherId, c.motherId].filter((x): x is string => !!x && ids.has(x)); if (!ps.length) return;
+      const k = ps.join('|'); if (!g.has(k)) g.set(k, {ps: ps.map(x => tree.people[x]), ks: []}); g.get(k)!.ks.push(c); });
+    return [...g.entries()].map(([k, {ps, ks}]) => { const P = ps.map(pos), K = ks.map(pos);
+      const ax = P.reduce((s, z) => s + z.x, 0) / P.length + W / 2, ay = P.reduce((s, z) => s + z.y, 0) / P.length + H / 2; let d: string;
+      if (dir === 'v') { const pb = Math.max(...P.map(z => z.y)) + H, kt = Math.min(...K.map(z => z.y)), by = kt > pb + 20 ? pb + (kt - pb) / 2 : pb + 20, cx = K.map(z => z.x + W / 2);
+        d = `M${ax},${ay}V${by}M${Math.min(...cx, ax)},${by}H${Math.max(...cx, ax)}` + K.map((z, i) => `M${cx[i]},${by}V${z.y}`).join(''); }
+      else { const pr = Math.max(...P.map(z => z.x)) + W, kl = Math.min(...K.map(z => z.x)), bx = kl > pr + 20 ? pr + (kl - pr) / 2 : pr + 20, cy = K.map(z => z.y + H / 2);
+        d = `M${ax},${ay}H${bx}M${bx},${Math.min(...cy, ay)}V${Math.max(...cy, ay)}` + K.map((z, i) => `M${bx},${cy[i]}H${z.x}`).join(''); }
+      return {k, d, show: [...P, ...K].some(inView)}; }); };
   const dl = (n: string, b: Blob) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = n; a.click(); };
   const exportJson = () => dl('stamboom.json', new Blob([JSON.stringify(tree, null, 2)], {type: 'application/json'}));
   const exportGed = () => dl('stamboom.ged', new Blob([toGedcom(vis)], {type: 'text/plain'}));
@@ -107,8 +118,7 @@ export default function App() {
     const x0 = Math.min(...ps.map(o => o.x)) - 30, y0 = Math.min(...ps.map(o => o.y)) - 30, w = Math.max(...ps.map(o => o.x)) + W + 30 - x0, h = Math.max(...ps.map(o => o.y)) + H + 30 - y0;
     const esc = (t: string) => t.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]!));
     let o = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0} ${y0} ${w} ${h}" width="${w}" height="${h}" font-family="Arial,sans-serif"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="#fff"/>`;
-    vis.forEach(c => { const q = [c.fatherId, c.motherId].filter((x): x is string => !!x && ids.has(x)).map(x => pos(tree.people[x])); if (!q.length) return;
-      o += `<path d="${edge({x: q.reduce((s, z) => s + z.x, 0) / q.length + W / 2, y: q.reduce((s, z) => s + z.y, 0) / q.length + H / 2}, pos(c))}" fill="none" stroke="#999" stroke-width="1.5"/>`; });
+    famEdges().forEach(f => { o += `<path d="${f.d}" fill="none" stroke="#999" stroke-width="1.5"/>`; });
     vis.forEach(a => a.partnerIds.forEach(i => { if (ids.has(i) && a.id < i) { const A = pos(a), B = pos(tree.people[i]); o += `<line x1="${A.x + W / 2}" y1="${A.y + H / 2}" x2="${B.x + W / 2}" y2="${B.y + H / 2}" stroke="#3b6cf6"/>`; } }));
     vis.forEach(n => { const c = pos(n); o += `<rect x="${c.x}" y="${c.y}" width="${W}" height="${H}" rx="12" fill="#fff" stroke="#bbb"/><text x="${c.x + 14}" y="${c.y + 26}" font-size="13" font-weight="600">${esc(full(n).slice(0, 22))}</text><text x="${c.x + 14}" y="${c.y + 46}" font-size="11" fill="#777">${esc(years(n))}</text>`; });
     return o + '</svg>'; };
@@ -144,9 +154,7 @@ export default function App() {
           <defs><pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse" patternTransform={`translate(${view.x} ${view.y}) scale(${view.k})`}><circle cx="1" cy="1" r="1" fill="var(--dot)"/></pattern></defs>
           <rect width="100%" height="100%" fill="url(#dots)"/>
           <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-            {vis.map(c => { const ps = [c.fatherId, c.motherId].filter((x): x is string => !!x && ids.has(x)).map(x => pos(tree.people[x]));
-              if (!ps.length) return null; const a = {x: ps.reduce((s, z) => s + z.x, 0) / ps.length + W / 2, y: ps.reduce((s, z) => s + z.y, 0) / ps.length + H / 2};
-              const cp = pos(c); if (!inView(cp) && !inView(a)) return null; return <path key={'e' + c.id} d={edge(a, cp)} className="edge"/>; })}
+            {famEdges().filter(f => f.show).map(f => <path key={f.k} d={f.d} className="edge"/>)}
             {vis.flatMap(a => [...a.partnerIds.map(i => [i, 0] as const), ...a.exIds.map(i => [i, 1] as const)]
               .filter(([i]) => ids.has(i) && (a.id < i || !tree.people[i].partnerIds.includes(a.id) && !tree.people[i].exIds.includes(a.id)))
               .map(([i, ex]) => { const A = pos(a), B = pos(tree.people[i]); return <line key={a.id + i} x1={A.x + W / 2} y1={A.y + H / 2} x2={B.x + W / 2} y2={B.y + H / 2} className={'edge partner' + (ex ? ' ex' : '')}/>; }))}
