@@ -56,10 +56,7 @@ export default function App() {
   }, []);
 
   const upd = (id: string, patch: Partial<Person>) => commit(t => ({people: {...t.people, [id]: {...t.people[id], ...patch}}}));
-  const addAt = (x: number, y: number) => {
-    const p: Person = {id: uid(), first: 'Nieuw', last: '', partnerIds: [], exIds: [], x, y};
-    commit(t => ({people: {...t.people, [p.id]: p}})); setSel(p.id);
-  };
+  const addFirst = () => { const p: Person = {id: uid(), first: 'Nieuw', last: '', partnerIds: [], exIds: []}; commit(t => ({people: {...t.people, [p.id]: p}})); setSel(p.id); };
   const rel = (kind: 'parent' | 'child' | 'partner' | 'ex', id: string) => {
     const b = tree.people[id]; if (kind === 'parent' && b.fatherId && b.motherId) return;
     const n: Person = {id: uid(), first: 'Nieuw', last: b.last, partnerIds: [], exIds: []};
@@ -153,7 +150,7 @@ export default function App() {
       </header>
       <main>
         <svg ref={svg} className="canvas" onPointerDown={down} onPointerMove={move} onPointerUp={up}
-          onDoubleClick={e => { if (!idAt(e)) { const w = world(e.clientX, e.clientY); addAt(w.x - W / 2, w.y - H / 2); } }}
+          
           onContextMenu={e => { e.preventDefault(); const id = idAt(e); if (id) { setSel(id); setMenu({x: e.clientX, y: e.clientY, id}); } }}
           style={{cursor: space.current ? 'grab' : 'default'}}>
           <defs><pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse" patternTransform={`translate(${view.x} ${view.y}) scale(${view.k})`}><circle cx="1" cy="1" r="1" fill="var(--dot)"/></pattern></defs>
@@ -170,7 +167,7 @@ export default function App() {
               </g>); })}
           </g>
         </svg>
-        {!all.length && <div className="empty">Dubbelklik op het canvas om je eerste persoon toe te voegen.</div>}
+        {!all.length && <div className="empty"><button onClick={addFirst}>Eerste persoon toevoegen</button></div>}
         {tab === 'time' && <div className="overlay"><Timeline people={all} onSelect={setSel}/></div>}
         {tab === 'map' && <div className="overlay"><MapView people={all} sel={sel} onSelect={setSel}/></div>}
         {menu && <div className="ctx" style={{left: menu.x, top: menu.y}}>
