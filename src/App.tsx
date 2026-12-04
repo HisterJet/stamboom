@@ -66,9 +66,14 @@ export default function App() {
     const B = {...b};
     if (kind === 'parent') { if (!b.fatherId) { n.gender = 'm'; B.fatherId = n.id; } else { n.gender = 'f'; n.last = ''; B.motherId = n.id; } }
     if (kind === 'child') { if (b.gender === 'f') { n.motherId = id; n.fatherId = b.partnerIds[0]; } else { n.fatherId = id; n.motherId = b.partnerIds[0]; } }
-    if (kind === 'partner') { n.partnerIds = [id]; B.partnerIds = [...b.partnerIds, n.id]; }
+    if (kind === 'partner') { n.partnerIds = [id]; B.partnerIds = [...b.partnerIds, n.id]; if (b.gender === 'm') n.gender = 'f'; else if (b.gender === 'f') n.gender = 'm'; }
     if (kind === 'ex') { n.exIds = [id]; B.exIds = [...b.exIds, n.id]; }
-    commit(t => ({people: {...t.people, [id]: B, [n.id]: n}})); setSel(n.id);
+    commit(t => { const P = {...t.people, [id]: B, [n.id]: n};
+      // eerste partner: kinderen met alleen deze ouder krijgen de nieuwe partner als tweede ouder
+      if (kind === 'partner' && b.partnerIds.length === 0) Object.values(t.people).forEach(c => {
+        if (c.fatherId === id && !c.motherId) P[c.id] = {...c, motherId: n.id};
+        else if (c.motherId === id && !c.fatherId) P[c.id] = {...c, fatherId: n.id}; });
+      return {people: P}; }); setSel(n.id);
   };
   const del = (id: string) => { commit(t => { const P: Record<string, Person> = {};
     for (const p of Object.values(t.people)) if (p.id !== id) P[p.id] = {...p, fatherId: p.fatherId === id ? undefined : p.fatherId, motherId: p.motherId === id ? undefined : p.motherId,
