@@ -1,0 +1,196 @@
+import {useEffect, useMemo, useRef, useState} from 'react';
+import {useTree, uid} from './store';
+import {layout, W, H, Dir} from './layout';
+import type {Person} from './types';
+import {full, yr, years} from './util'; import {toGedcom, fromGedcom} from './gedcom'; import {Timeline, MapView, Sources, Events} from './Views';
+
+type Mode = 'all' | 'anc' | 'desc';
+const FIELDS: [keyof Person, string][] = [['first', 'Voornaam *'], ['last', 'Achternaam *'], ['middle', 'Tweede naam'], ['prefix', 'Tussenvoegsel'], ['nick', 'Bijnaam'],
+  ['birth', 'Geboortedatum / -jaar'], ['birthPlace', 'Geboorteplaats'], ['death', 'Overlijdensdatum / -jaar'], ['deathPlace', 'Overlijdensplaats'], ['job', 'Beroep'], ['residence', 'Woonplaats'], ['nationality', 'Nationaliteit']];
+
+export default function App() {
+  const {tree, commit, undo, redo} = useTree();
+  const [sel, setSel] = useState<string>();
+  const [mode, setMode] = useState<Mode>('all'); const [dir, setDir] = useState<Dir>('v');
+  const [view, setView] = useState({x: 300, y: 120, k: 1});
+  const [menu, setMenu] = useState<{x: number; y: number; id: string} | null>(null);
+  const [q, setQ] = useState(''); const [stats, setStats] = useState(false); const [tab, setTab] = useState<'tree' | 'map' | 'time'>('tree');
+  const [drag, setDrag] = useState<{id: string; x: number; y: number} | null>(null);
+  const [dark, setDark] = useState(matchMedia('(prefers-color-scheme: dark)').matches);
+  const svg = useRef<SVGSVGElement>(null); const space = useRef(false); const act = useRef<any>(null);
+
+  const all = useMemo(() => Object.values(tree.people), [tree]);
+  const vis = useMemo(() => {
+    if (mode === 'all' || !sel || !tree.people[sel]) return all;
+    const s = new Set([sel]);
+    const up = (id: string) => { const p = tree.people[id]; [p?.fatherId, p?.motherId].forEach(a => { if (a && !s.has(a)) { s.add(a); up(a); } }); };
+    const down = (id: string) => all.forEach(c => { if ((c.fatherId === id || c.motherId === id) && !s.has(c.id)) { s.add(c.id); down(c.id); } });
+    mode === 'anc' ? up(sel) : down(sel);
+    return all.filter(p => s.has(p.id));
+  }, [tree, mode, sel]);
+  const lay = useMemo(() => layout(vis, dir), [vis, dir]);
+  const pos = (p: Person) => drag?.id === p.id ? drag : (p.x != null && p.y != null ? {x: p.x, y: p.y} : lay.get(p.id) || {x: 0, y: 0});
+
+  useEffect(() => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; }, [dark]);
+  useEffect(() => {
+    const kd = (e: KeyboardEvent) => {
+      const t = (e.target as HTMLElement).tagName; if (t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT') return;
+      if (e.ctrlKey && e.key === 'z') { e.preventDefault(); undo(); }
+      if (e.ctrlKey && e.key === 'y') { e.preventDefault(); redo(); }
+      if (e.code === 'Space') { space.current = true; e.preventDefault(); }
+    };
+    const ku = (e: KeyboardEvent) => { if (e.code === 'Space') space.current = false; };
+    addEventListener('keydown', kd); addEventListener('keyup', ku);
+    return () => { removeEventListener('keydown', kd); removeEventListener('keyup', ku); };
+  }, []);
+  useEffect(() => {
+    const el = svg.current!;
+    const f = (e: WheelEvent) => {
+      e.preventDefault(); const r = el.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      setView(v => { const k = Math.min(8, Math.max(.04, v.k * Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .0015))));
+        return {k, x: mx - (mx - v.x) * k / v.k, y: my - (my - v.y) * k / v.k}; });
+    };
+    el.addEventListener('wheel', f, {passive: false}); return () => el.removeEventListener('wheel', f);
+  }, []);
+
+  const upd = (id: string, patch: Partial<Person>) => commit(t => ({people: {...t.people, [id]: {...t.people[id], ...patch}}}));
+  const addAt = (x: number, y: number) => {
+    const p: Person = {id: uid(), first: 'Nieuw', last: '', partnerIds: [], exIds: [], x, y};
+    commit(t => ({people: {...t.people, [p.id]: p}})); setSel(p.id);
+  };
+  const rel = (kind: 'parent' | 'child' | 'partner' | 'ex', id: string) => {
+    const b = tree.people[id]; if (kind === 'parent' && b.fatherId && b.motherId) return;
+    const n: Person = {id: uid(), first: 'Nieuw', last: b.last, partnerIds: [], exIds: []};
+    const B = {...b};
+    if (kind === 'parent') { if (!b.fatherId) { n.gender = 'm'; B.fatherId = n.id; } else { n.gender = 'f'; n.last = ''; B.motherId = n.id; } }
+    if (kind === 'child') { if (b.gender === 'f') { n.motherId = id; n.fatherId = b.partnerIds[0]; } else { n.fatherId = id; n.motherId = b.partnerIds[0]; } }
+    if (kind === 'partner') { n.partnerIds = [id]; B.partnerIds = [...b.partnerIds, n.id]; }
+    if (kind === 'ex') { n.exIds = [id]; B.exIds = [...b.exIds, n.id]; }
+    commit(t => ({people: {...t.people, [id]: B, [n.id]: n}})); setSel(n.id);
+  };
+  const del = (id: string) => { commit(t => { const P: Record<string, Person> = {};
+    for (const p of Object.values(t.people)) if (p.id !== id) P[p.id] = {...p, fatherId: p.fatherId === id ? undefined : p.fatherId, motherId: p.motherId === id ? undefined : p.motherId,
+      partnerIds: p.partnerIds.filter(x => x !== id), exIds: p.exIds.filter(x => x !== id)};
+    return {people: P}; }); setSel(undefined); };
+  const focus = (id: string) => { setSel(id); setQ(''); const r = svg.current!.getBoundingClientRect(), p = pos(tree.people[id]);
+    setView(v => ({...v, x: r.width / 2 - (p.x + W / 2) * v.k, y: r.height / 2 - (p.y + H / 2) * v.k})); };
+  const reflow = () => commit(t => ({people: Object.fromEntries(Object.values(t.people).map(p => [p.id, {...p, x: undefined, y: undefined}]))}));
+  const world = (cx: number, cy: number) => { const r = svg.current!.getBoundingClientRect(); return {x: (cx - r.left - view.x) / view.k, y: (cy - r.top - view.y) / view.k}; };
+  const idAt = (e: React.MouseEvent) => (e.target as Element).closest('[data-id]')?.getAttribute('data-id') || undefined;
+
+  const down = (e: React.PointerEvent) => {
+    setMenu(null); if (e.button !== 0) return; const id = idAt(e);
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    if (id && !space.current) { const o = pos(tree.people[id]); act.current = {t: 'n', id, sx: e.clientX, sy: e.clientY, ox: o.x, oy: o.y, m: false}; setSel(id); }
+    else act.current = {t: 'p', sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y};
+  };
+  const move = (e: React.PointerEvent) => {
+    const a = act.current; if (!a) return; const dx = e.clientX - a.sx, dy = e.clientY - a.sy;
+    if (a.t === 'p') setView(v => ({...v, x: a.vx + dx, y: a.vy + dy}));
+    else if (a.m || Math.hypot(dx, dy) > 3) { a.m = true; setDrag({id: a.id, x: a.ox + dx / view.k, y: a.oy + dy / view.k}); }
+  };
+  const up = () => { const a = act.current; act.current = null;
+    if (a?.t === 'n' && a.m && drag) upd(a.id, {x: drag.x, y: drag.y}); setDrag(null); };
+
+  const hits = q.trim() ? all.filter(p => [full(p), p.nick, p.birthPlace, p.deathPlace, p.job, p.birth, p.death, ...(p.tags || [])].join(' ').toLowerCase().includes(q.toLowerCase())).slice(0, 8) : [];
+  const edge = (a: {x: number; y: number}, b: {x: number; y: number}) => dir === 'v'
+    ? `M${a.x + W / 2},${a.y + H} C${a.x + W / 2},${a.y + H + 45} ${b.x + W / 2},${b.y - 45} ${b.x + W / 2},${b.y}`
+    : `M${a.x + W},${a.y + H / 2} C${a.x + W + 45},${a.y + H / 2} ${b.x - 45},${b.y + H / 2} ${b.x},${b.y + H / 2}`;
+  const ids = new Set(vis.map(p => p.id));
+  const inView = (o: {x: number; y: number}) => o.x + W >= -view.x / view.k - 150 && o.x <= (innerWidth - view.x) / view.k + 150 && o.y + H >= -view.y / view.k - 150 && o.y <= (innerHeight - view.y) / view.k + 150;
+  const dl = (n: string, b: Blob) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = n; a.click(); };
+  const exportJson = () => dl('stamboom.json', new Blob([JSON.stringify(tree, null, 2)], {type: 'application/json'}));
+  const exportGed = () => dl('stamboom.ged', new Blob([toGedcom(vis)], {type: 'text/plain'}));
+  const svgStr = () => { if (!vis.length) return ''; const ps = vis.map(pos);
+    const x0 = Math.min(...ps.map(o => o.x)) - 30, y0 = Math.min(...ps.map(o => o.y)) - 30, w = Math.max(...ps.map(o => o.x)) + W + 30 - x0, h = Math.max(...ps.map(o => o.y)) + H + 30 - y0;
+    const esc = (t: string) => t.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]!));
+    let o = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0} ${y0} ${w} ${h}" width="${w}" height="${h}" font-family="Arial,sans-serif"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="#fff"/>`;
+    vis.forEach(c => { const q = [c.fatherId, c.motherId].filter((x): x is string => !!x && ids.has(x)).map(x => pos(tree.people[x])); if (!q.length) return;
+      o += `<path d="${edge({x: q.reduce((s, z) => s + z.x, 0) / q.length, y: q.reduce((s, z) => s + z.y, 0) / q.length}, pos(c))}" fill="none" stroke="#999" stroke-width="1.5"/>`; });
+    vis.forEach(a => a.partnerIds.forEach(i => { if (ids.has(i) && a.id < i) { const A = pos(a), B = pos(tree.people[i]); o += `<line x1="${A.x + W / 2}" y1="${A.y + H / 2}" x2="${B.x + W / 2}" y2="${B.y + H / 2}" stroke="#3b6cf6"/>`; } }));
+    vis.forEach(n => { const c = pos(n); o += `<rect x="${c.x}" y="${c.y}" width="${W}" height="${H}" rx="12" fill="#fff" stroke="#bbb"/><text x="${c.x + 14}" y="${c.y + 26}" font-size="13" font-weight="600">${esc(full(n).slice(0, 22))}</text><text x="${c.x + 14}" y="${c.y + 46}" font-size="11" fill="#777">${esc(years(n))}</text>`; });
+    return o + '</svg>'; };
+  const exportSvg = () => { const s = svgStr(); s && dl('stamboom.svg', new Blob([s], {type: 'image/svg+xml'})); };
+  const exportPng = () => { const s = svgStr(); if (!s) return; const m = s.match(/width="([\d.]+)" height="([\d.]+)"/)!, sc = Math.min(3, 8000 / Math.max(+m[1], +m[2])), im = new Image();
+    im.onload = () => { const c = document.createElement('canvas'); c.width = +m[1] * sc; c.height = +m[2] * sc; const x = c.getContext('2d')!; x.scale(sc, sc); x.drawImage(im, 0, 0); c.toBlob(b => b && dl('stamboom.png', b)); };
+    im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s); };
+  const exportPdf = () => { const w = open(''); if (!w) return; w.document.write('<style>@page{margin:10mm}svg{width:100%;height:auto}</style>' + svgStr()); w.document.close(); w.print(); };
+  const importFile = async (f?: File) => { if (!f) return; const txt = await f.text();
+    try { if (/\.ged$/i.test(f.name)) commit(() => fromGedcom(txt)); else { const t = JSON.parse(txt); if (t.people) commit(() => t); else throw 0; } } catch { alert('Dit bestand kon niet worden gelezen als JSON of GEDCOM.'); } };
+
+  const p = sel ? tree.people[sel] : undefined;
+  return (
+    <div className="app">
+      <header>
+        <b className="logo">Stamboom</b>
+        <div className="seg">{([['tree', 'Boom'], ['map', 'Kaart'], ['time', 'Tijdlijn']] as const).map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
+        <div className="search"><input placeholder="Zoek op naam, plaats, jaar, beroep, tag…" value={q} onChange={e => setQ(e.target.value)}/>
+          {hits.length > 0 && <div className="pop">{hits.map(h => <button key={h.id} onClick={() => focus(h.id)}>{full(h)} <i>{years(h)}</i></button>)}</div>}</div>
+        <div className="seg">{([['all', 'Hele familie'], ['anc', 'Voorouders'], ['desc', 'Nakomelingen']] as [Mode, string][]).map(([m, l]) =>
+          <button key={m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m !== 'all' && !sel ? 'Selecteer eerst een persoon' : ''}>{l}</button>)}</div>
+        <div className="seg"><button className={dir === 'v' ? 'on' : ''} onClick={() => setDir('v')}>Verticaal</button><button className={dir === 'h' ? 'on' : ''} onClick={() => setDir('h')}>Horizontaal</button></div>
+        <button onClick={reflow}>Herindelen</button><button onClick={undo}>↶</button><button onClick={redo}>↷</button>
+        <button onClick={() => setStats(true)}>Statistieken</button><select className="exp" value="" onChange={e => { ({json: exportJson, ged: exportGed, svg: exportSvg, png: exportPng, pdf: exportPdf} as Record<string, () => void>)[e.target.value]?.(); }}><option value="" disabled>Exporteer…</option><option value="json">JSON (alles)</option><option value="ged">GEDCOM</option><option value="svg">SVG</option><option value="png">PNG</option><option value="pdf">PDF</option></select>
+        <label className="btn">Importeer<input type="file" accept=".json,.ged" hidden onChange={e => { importFile(e.target.files?.[0]); e.target.value = ''; }}/></label>
+        <button onClick={() => setDark(!dark)}>{dark ? '☀' : '☾'}</button>
+      </header>
+      <main>
+        <svg ref={svg} className="canvas" onPointerDown={down} onPointerMove={move} onPointerUp={up}
+          onDoubleClick={e => { if (!idAt(e)) { const w = world(e.clientX, e.clientY); addAt(w.x - W / 2, w.y - H / 2); } }}
+          onContextMenu={e => { e.preventDefault(); const id = idAt(e); if (id) { setSel(id); setMenu({x: e.clientX, y: e.clientY, id}); } }}
+          style={{cursor: space.current ? 'grab' : 'default'}}>
+          <defs><pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse" patternTransform={`translate(${view.x} ${view.y}) scale(${view.k})`}><circle cx="1" cy="1" r="1" fill="var(--dot)"/></pattern></defs>
+          <rect width="100%" height="100%" fill="url(#dots)"/>
+          <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
+            {vis.map(c => { const ps = [c.fatherId, c.motherId].filter((x): x is string => !!x && ids.has(x)).map(x => pos(tree.people[x]));
+              if (!ps.length) return null; const a = {x: ps.reduce((s, z) => s + z.x, 0) / ps.length, y: ps.reduce((s, z) => s + z.y, 0) / ps.length};
+              const cp = pos(c); if (!inView(cp) && !inView(a)) return null; return <path key={'e' + c.id} d={edge(a, cp)} className="edge"/>; })}
+            {vis.flatMap(a => [...a.partnerIds.map(i => [i, 0] as const), ...a.exIds.map(i => [i, 1] as const)]
+              .filter(([i]) => ids.has(i) && (a.id < i || !tree.people[i].partnerIds.includes(a.id) && !tree.people[i].exIds.includes(a.id)))
+              .map(([i, ex]) => { const A = pos(a), B = pos(tree.people[i]); return <line key={a.id + i} x1={A.x + W / 2} y1={A.y + H / 2} x2={B.x + W / 2} y2={B.y + H / 2} className={'edge partner' + (ex ? ' ex' : '')}/>; }))}
+            {vis.map(n => { const o = pos(n); if (!inView(o)) return null; return (
+              <g key={n.id} data-id={n.id} transform={`translate(${o.x} ${o.y})`} className={'node' + (sel === n.id ? ' sel' : '')}>
+                <rect width={W} height={H} rx="12"/><rect width="5" height={H - 20} x="0" y="10" rx="2.5" className={'g-' + (n.gender || 'x')}/>
+                <text x="18" y="26" className="nm">{full(n).slice(0, 22)}</text><text x="18" y="46" className="yr">{years(n)}{n.birthPlace ? '  ' + n.birthPlace.slice(0, 14) : ''}</text>
+              </g>); })}
+          </g>
+        </svg>
+        {!all.length && <div className="empty">Dubbelklik op het canvas om je eerste persoon toe te voegen.</div>}
+        {tab === 'time' && <div className="overlay"><Timeline people={all} onSelect={setSel}/></div>}
+        {tab === 'map' && <div className="overlay"><MapView people={all} sel={sel} onSelect={setSel}/></div>}
+        {menu && <div className="ctx" style={{left: menu.x, top: menu.y}}>
+          {([['parent', 'Voeg ouder toe'], ['child', 'Voeg kind toe'], ['partner', 'Voeg partner toe'], ['ex', 'Voeg ex-partner toe']] as const).map(([k, l]) => <button key={k} onClick={() => { rel(k, menu.id); setMenu(null); }}>{l}</button>)}
+          <button className="danger" onClick={() => { del(menu.id); setMenu(null); }}>Verwijderen</button></div>}
+        {p && <aside>
+          <div className="row"><h2>{full(p)}</h2><button onClick={() => setSel(undefined)}>✕</button></div>
+          <div className="actions">{([['parent', '+ Ouder'], ['child', '+ Kind'], ['partner', '+ Partner'], ['ex', '+ Ex']] as const).map(([k, l]) => <button key={k} onClick={() => rel(k, p.id)}>{l}</button>)}</div>
+          {FIELDS.map(([k, l]) => <label key={k}>{l}<input key={p.id + k + (p[k] || '')} defaultValue={(p[k] as string) || ''} onBlur={e => e.target.value !== (p[k] || '') && upd(p.id, {[k]: e.target.value.trim()})}/></label>)}
+          <label>Geslacht<select value={p.gender || ''} onChange={e => upd(p.id, {gender: (e.target.value || undefined) as Person['gender']})}><option value="">–</option><option value="m">Man</option><option value="f">Vrouw</option><option value="x">Anders</option></select></label>
+          <label>Tags (komma-gescheiden)<input key={p.id + (p.tags || []).join()} defaultValue={(p.tags || []).join(', ')} onBlur={e => upd(p.id, {tags: e.target.value.split(',').map(s => s.trim()).filter(Boolean)})}/></label>
+          <label>Biografie / notities<textarea key={p.id + (p.bio || '')} defaultValue={p.bio || ''} rows={5} onBlur={e => e.target.value !== (p.bio || '') && upd(p.id, {bio: e.target.value})}/></label>
+          <Events p={p} upd={upd}/><Sources p={p} upd={upd}/><h3>Familie</h3>
+          <div className="links">{[['Vader', p.fatherId ? [p.fatherId] : []], ['Moeder', p.motherId ? [p.motherId] : []], ['Partner', p.partnerIds], ['Ex', p.exIds],
+            ['Kinderen', all.filter(c => c.fatherId === p.id || c.motherId === p.id).map(c => c.id)]].map(([l, l2]) => (l2 as string[]).length > 0 &&
+            <div key={l as string}><span>{l as string}</span>{(l2 as string[]).map(i => tree.people[i] && <button key={i} onClick={() => focus(i)}>{full(tree.people[i])}</button>)}</div>)}</div>
+          <button className="danger wide" onClick={() => confirm('Persoon verwijderen?') && del(p.id)}>Persoon verwijderen</button>
+        </aside>}
+        {stats && <Stats people={all} onClose={() => setStats(false)}/>}
+      </main>
+    </div>);
+}
+
+function Stats({people, onClose}: {people: Person[]; onClose: () => void}) {
+  const top = (xs: (string | undefined)[]) => { const m: Record<string, number> = {}; xs.forEach(x => x && (m[x] = (m[x] || 0) + 1)); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k} (${v})`).join(', ') || '–'; };
+  const withY = people.filter(p => yr(p.birth)); const old = [...withY].sort((a, b) => yr(a.birth)! - yr(b.birth)!);
+  const ages = people.filter(p => yr(p.birth) && yr(p.death)).map(p => yr(p.death)! - yr(p.birth)!);
+  const kc = (p: Person) => people.filter(c => c.fatherId === p.id || c.motherId === p.id).length;
+  const big = [...people].sort((a, b) => kc(b) - kc(a))[0];
+  const gens = (() => { const m = layout(people, 'v'); return new Set([...m.values()].map(v => v.y)).size; })();
+  const rows: [string, string][] = [['Personen', String(people.length)], ['Mannen / vrouwen', `${people.filter(p => p.gender === 'm').length} / ${people.filter(p => p.gender === 'f').length}`],
+    ['Oudste (geboortejaar)', old[0] ? `${full(old[0])} (${yr(old[0].birth)})` : '–'], ['Jongste', old.length ? `${full(old[old.length - 1])} (${yr(old[old.length - 1].birth)})` : '–'],
+    ['Gemiddelde leeftijd (overleden)', ages.length ? (ages.reduce((a, b) => a + b, 0) / ages.length).toFixed(1) + ' jaar' : '–'],
+    ['Meeste kinderen', big && kc(big) ? `${full(big)} (${kc(big)})` : '–'], ['Generaties', String(people.length ? gens : 0)],
+    ['Meest voorkomende achternamen', top(people.map(p => p.last))], ['Plaatsen met de meeste familieleden', top(people.flatMap(p => [p.birthPlace, p.deathPlace]))]];
+  return <div className="modal" onClick={onClose}><div className="card" onClick={e => e.stopPropagation()}><div className="row"><h2>Statistieken</h2><button onClick={onClose}>✕</button></div>
+    {rows.map(([a, b]) => <div className="stat" key={a}><span>{a}</span><b>{b}</b></div>)}</div></div>;
+}
