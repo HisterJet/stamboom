@@ -103,15 +103,27 @@ export default function App() {
   const ids = new Set(vis.map(p => p.id));
   const inView = (o: {x: number; y: number}) => o.x + W >= -view.x / view.k - 150 && o.x <= (innerWidth - view.x) / view.k + 150 && o.y + H >= -view.y / view.k - 150 && o.y <= (innerHeight - view.y) / view.k + 150;
   // Stamboomlijnen: vanuit het midden van de ouders één lijn omlaag, dan een horizontale lijn, dan korte lijnen naar elk kind
-  const famEdges = () => { const g = new Map<string, {ps: Person[]; ks: Person[]}>();
+  const famEdges = () => { const g = new Map<string, {ps: Person[]; ks: Person[]}>(), v = dir === 'v';
     vis.forEach(c => { const ps = [c.fatherId, c.motherId].filter((x): x is string => !!x && ids.has(x)); if (!ps.length) return;
       const k = ps.join('|'); if (!g.has(k)) g.set(k, {ps: ps.map(x => tree.people[x]), ks: []}); g.get(k)!.ks.push(c); });
-    return [...g.entries()].map(([k, {ps, ks}]) => { const P = ps.map(pos), K = ks.map(pos);
-      const ax = P.reduce((s, z) => s + z.x, 0) / P.length + W / 2, ay = P.reduce((s, z) => s + z.y, 0) / P.length + H / 2; let d: string;
-      if (dir === 'v') { const pb = Math.max(...P.map(z => z.y)) + H, kt = Math.min(...K.map(z => z.y)), by = kt > pb + 20 ? pb + (kt - pb) / 2 : pb + 20, cx = K.map(z => z.x + W / 2);
-        d = `M${ax},${ay}V${by}M${Math.min(...cx, ax)},${by}H${Math.max(...cx, ax)}` + K.map((z, i) => `M${cx[i]},${by}V${z.y}`).join(''); }
-      else { const pr = Math.max(...P.map(z => z.x)) + W, kl = Math.min(...K.map(z => z.x)), bx = kl > pr + 20 ? pr + (kl - pr) / 2 : pr + 20, cy = K.map(z => z.y + H / 2);
-        d = `M${ax},${ay}H${bx}M${bx},${Math.min(...cy, ay)}V${Math.max(...cy, ay)}` + K.map((z, i) => `M${bx},${cy[i]}H${z.x}`).join(''); }
+    const fam = [...g.entries()].map(([k, {ps, ks}]) => { const P = ps.map(pos), K = ks.map(pos);
+      const ax = P.reduce((s, z) => s + z.x, 0) / P.length + W / 2, ay = P.reduce((s, z) => s + z.y, 0) / P.length + H / 2;
+      const pe = v ? Math.max(...P.map(z => z.y)) + H : Math.max(...P.map(z => z.x)) + W, ke = v ? Math.min(...K.map(z => z.y)) : Math.min(...K.map(z => z.x));
+      const along = K.map(z => v ? z.x + W / 2 : z.y + H / 2), a0 = v ? ax : ay;
+      return {k, P, K, ax, ay, pe, ke, along, mid: ke > pe + 20 ? pe + (ke - pe) / 2 : pe + 20, i0: Math.min(...along, a0), i1: Math.max(...along, a0), c: 0};
+    });
+    // elke familie krijgt een eigen "baan" voor de dwarslijn, zodat dwarslijnen van verschillende gezinnen nooit over elkaar heen lopen
+    const placed = new Map<number, {c: number; i0: number; i1: number}[]>();
+    const free = (f: {i0: number; i1: number}, c: number) => { const bk = Math.round(c / 10);
+      return ![bk - 1, bk, bk + 1].some(b => (placed.get(b) || []).some(o => Math.abs(o.c - c) < 9 && o.i0 < f.i1 + 12 && o.i1 > f.i0 - 12)); };
+    [...fam].sort((x, y) => x.i0 - y.i0).forEach(f => {
+      const lo = f.pe + 10, hi = f.ke - 10;
+      f.c = f.i1 - f.i0 < 1 ? f.mid : [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5].map(n => f.mid + n * 10).find(c => (c === f.mid || (c >= lo && c <= hi)) && free(f, c)) ?? f.mid;
+      const bk = Math.round(f.c / 10); placed.set(bk, [...(placed.get(bk) || []), {c: f.c, i0: f.i0, i1: f.i1}]);
+    });
+    return fam.map(f => { const {k, P, K, ax, ay, c, along, i0, i1} = f;
+      const d = v ? `M${ax},${ay}V${c}M${i0},${c}H${i1}` + K.map((z, i) => `M${along[i]},${c}V${z.y}`).join('')
+        : `M${ax},${ay}H${c}M${c},${i0}V${i1}` + K.map((z, i) => `M${c},${along[i]}H${z.x}`).join('');
       return {k, d, show: [...P, ...K].some(inView)}; }); };
   const dl = (n: string, b: Blob) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = n; a.click(); };
   const exportJson = () => dl('stamboom.json', new Blob([JSON.stringify(tree, null, 2)], {type: 'application/json'}));
