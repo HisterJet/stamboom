@@ -2,7 +2,7 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import {useTree, uid, clean} from './store';
 import {layout, separate, W, H, Dir} from './layout';
 import type {Person} from './types';
-import {full, yr, years} from './util'; import {toGedcom, fromGedcom} from './gedcom'; import {Timeline, MapView, Sources, Events} from './Views';
+import {full, yr, years} from './util'; import {toGedcom, fromGedcom} from './gedcom'; import {Timeline, MapView, Sources, Events, MediaPanel, Docs} from './Views'; import {getMedia} from './media'; import {makeBackup, readBackup} from './backup';
 
 type Mode = 'all' | 'anc' | 'desc';
 const FIELDS: [keyof Person, string][] = [['first', 'Voornaam *'], ['last', 'Achternaam *'], ['middle', 'Tweede naam'], ['prefix', 'Tussenvoegsel'], ['nick', 'Bijnaam'],
@@ -14,7 +14,7 @@ export default function App() {
   const [mode, setMode] = useState<Mode>('all'); const [dir, setDir] = useState<Dir>('v');
   const [view, setView] = useState({x: 300, y: 120, k: 1});
   const [menu, setMenu] = useState<{x: number; y: number; id: string} | null>(null);
-  const [q, setQ] = useState(''); const [stats, setStats] = useState(false); const [tab, setTab] = useState<'tree' | 'map' | 'time'>('tree');
+  const [q, setQ] = useState(''); const [stats, setStats] = useState(false); const [urls, setUrls] = useState<Record<string, string>>({}); const [tab, setTab] = useState<'tree' | 'map' | 'time'>('tree');
   const [drag, setDrag] = useState<{id: string; x: number; y: number} | null>(null);
   const [dark, setDark] = useState(matchMedia('(prefers-color-scheme: dark)').matches);
   const svg = useRef<SVGSVGElement>(null); const space = useRef(false); const act = useRef<any>(null);
@@ -55,6 +55,9 @@ export default function App() {
     el.addEventListener('wheel', f, {passive: false}); return () => el.removeEventListener('wheel', f);
   }, []);
 
+  const loading = useRef(new Set<string>());
+  useEffect(() => { all.forEach(p => { const id = p.photo; if (id && !loading.current.has(id)) { loading.current.add(id);
+    getMedia(id).then(b => b && setUrls(u => ({...u, [id]: URL.createObjectURL(b)}))).catch(() => {}); } }); }, [all]);
   const upd = (id: string, patch: Partial<Person>) => commit(t => ({people: {...t.people, [id]: {...t.people[id], ...patch}}}));
   const addFirst = () => { const p: Person = {id: uid(), first: 'Nieuw', last: '', partnerIds: [], exIds: []}; commit(t => ({people: {...t.people, [p.id]: p}})); setSel(p.id); };
   const rel = (kind: 'parent' | 'child' | 'partner' | 'ex', id: string) => {
@@ -127,6 +130,7 @@ export default function App() {
       return {k, d, show: [...P, ...K].some(inView)}; }); };
   const dl = (n: string, b: Blob) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = n; a.click(); };
   const exportJson = () => dl('stamboom.json', new Blob([JSON.stringify(tree, null, 2)], {type: 'application/json'}));
+  const exportZip = () => { makeBackup(tree).then(b => dl('stamboom-backup.zip', b)).catch(() => alert('Back-up maken is mislukt.')); };
   const exportGed = () => dl('stamboom.ged', new Blob([toGedcom(vis)], {type: 'text/plain'}));
   const svgStr = () => { if (!vis.length) return ''; const ps = vis.map(pos);
     const x0 = Math.min(...ps.map(o => o.x)) - 30, y0 = Math.min(...ps.map(o => o.y)) - 30, w = Math.max(...ps.map(o => o.x)) + W + 30 - x0, h = Math.max(...ps.map(o => o.y)) + H + 30 - y0;
@@ -141,7 +145,9 @@ export default function App() {
     im.onload = () => { const c = document.createElement('canvas'); c.width = +m[1] * sc; c.height = +m[2] * sc; const x = c.getContext('2d')!; x.scale(sc, sc); x.drawImage(im, 0, 0); c.toBlob(b => b && dl('stamboom.png', b)); };
     im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s); };
   const exportPdf = () => { const w = open(''); if (!w) return; w.document.write('<style>@page{margin:10mm}svg{width:100%;height:auto}</style>' + svgStr()); w.document.close(); w.print(); };
-  const importFile = async (f?: File) => { if (!f) return; const txt = await f.text();
+  const importFile = async (f?: File) => { if (!f) return;
+    if (/\.zip$/i.test(f.name)) { try { const t = await readBackup(f); commit(() => clean(t)); } catch { alert('Dit is geen geldige back-up.'); } return; }
+    const txt = await f.text();
     try { if (/\.ged$/i.test(f.name)) commit(() => clean(fromGedcom(txt))); else { const t = JSON.parse(txt); if (t.people) commit(() => clean(t)); else throw 0; } } catch { alert('Dit bestand kon niet worden gelezen als JSON of GEDCOM.'); } };
 
   const p = sel ? tree.people[sel] : undefined;
@@ -156,8 +162,8 @@ export default function App() {
           <button key={m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m !== 'all' && !sel ? 'Selecteer eerst een persoon' : ''}>{l}</button>)}</div>
         <div className="seg"><button className={dir === 'v' ? 'on' : ''} onClick={() => { setDir('v'); reflow(); }}>Verticaal</button><button className={dir === 'h' ? 'on' : ''} onClick={() => { setDir('h'); reflow(); }}>Horizontaal</button></div>
         <button onClick={reflow}>Herindelen</button><button onClick={undo}>↶</button><button onClick={redo}>↷</button>
-        <button onClick={() => setStats(true)}>Statistieken</button><select className="exp" value="" onChange={e => { ({json: exportJson, ged: exportGed, svg: exportSvg, png: exportPng, pdf: exportPdf} as Record<string, () => void>)[e.target.value]?.(); }}><option value="" disabled>Exporteer…</option><option value="json">JSON (alles)</option><option value="ged">GEDCOM</option><option value="svg">SVG</option><option value="png">PNG</option><option value="pdf">PDF</option></select>
-        <label className="btn">Importeer<input type="file" accept=".json,.ged" hidden onChange={e => { importFile(e.target.files?.[0]); e.target.value = ''; }}/></label>
+        <button onClick={() => setStats(true)}>Statistieken</button><select className="exp" value="" onChange={e => { ({zip: exportZip, json: exportJson, ged: exportGed, svg: exportSvg, png: exportPng, pdf: exportPdf} as Record<string, () => void>)[e.target.value]?.(); }}><option value="" disabled>Exporteer…</option><option value="zip">Back-up met foto's (ZIP)</option><option value="json">JSON (alleen gegevens)</option><option value="ged">GEDCOM</option><option value="svg">SVG</option><option value="png">PNG</option><option value="pdf">PDF</option></select>
+        <label className="btn">Importeer<input type="file" accept=".json,.ged,.zip" hidden onChange={e => { importFile(e.target.files?.[0]); e.target.value = ''; }}/></label>
         <button onClick={() => setDark(!dark)}>{dark ? '☀' : '☾'}</button>
       </header>
       <main>
@@ -165,17 +171,19 @@ export default function App() {
           
           onContextMenu={e => { e.preventDefault(); const id = idAt(e); if (id) { setSel(id); setMenu({x: e.clientX, y: e.clientY, id}); } }}
           style={{cursor: space.current ? 'grab' : 'default'}}>
-          <defs><pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse" patternTransform={`translate(${view.x} ${view.y}) scale(${view.k})`}><circle cx="1" cy="1" r="1" fill="var(--dot)"/></pattern></defs>
+          <defs><clipPath id="av"><rect x="12" y="11" width="40" height="40" rx="10"/></clipPath><pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse" patternTransform={`translate(${view.x} ${view.y}) scale(${view.k})`}><circle cx="1" cy="1" r="1" fill="var(--dot)"/></pattern></defs>
           <rect width="100%" height="100%" fill="url(#dots)"/>
           <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
             {famEdges().filter(f => f.show).map(f => <path key={f.k} d={f.d} className="edge"/>)}
             {vis.flatMap(a => [...a.partnerIds.map(i => [i, 0] as const), ...a.exIds.map(i => [i, 1] as const)]
               .filter(([i]) => ids.has(i) && (a.id < i || !tree.people[i].partnerIds.includes(a.id) && !tree.people[i].exIds.includes(a.id)))
               .map(([i, ex]) => { const A = pos(a), B = pos(tree.people[i]); return <line key={a.id + i} x1={A.x + W / 2} y1={A.y + H / 2} x2={B.x + W / 2} y2={B.y + H / 2} className={'edge partner' + (ex ? ' ex' : '')}/>; }))}
-            {vis.map(n => { const o = pos(n); if (!inView(o)) return null; return (
+            {vis.map(n => { const o = pos(n); if (!inView(o)) return null; const hp = !!(n.photo && urls[n.photo]), small = view.k < .6, tx = hp ? 60 : 18, fs = small ? Math.min(22, 8 / view.k) : 13, mx = small ? Math.max(6, Math.floor((W - tx - 8) / (fs * .58))) : hp ? 16 : 22; return (
               <g key={n.id} data-id={n.id} transform={`translate(${o.x} ${o.y})`} className={'node' + (sel === n.id ? ' sel' : '')}>
                 <rect width={W} height={H} rx="12"/><rect width="5" height={H - 20} x="0" y="10" rx="2.5" className={'g-' + (n.gender || 'x')}/>
-                <text x="18" y="26" className="nm">{full(n).slice(0, 22)}</text><text x="18" y="46" className="yr">{years(n)}{n.birthPlace ? '  ' + n.birthPlace.slice(0, 14) : ''}</text>
+                {hp && <image href={urls[n.photo!]} x="12" y="11" width="40" height="40" clipPath="url(#av)" preserveAspectRatio="xMidYMid slice"/>}
+                {small ? <text x={tx} y={H / 2 + fs * .35} className="nm" style={{fontSize: fs}}>{`${n.first} ${n.last}`.trim().slice(0, mx)}</text>
+                  : <><text x={tx} y="26" className="nm">{full(n).slice(0, mx)}</text><text x={tx} y="46" className="yr">{years(n)}{n.birthPlace && !hp ? '  ' + n.birthPlace.slice(0, 14) : ''}</text></>}
               </g>); })}
           </g>
         </svg>
@@ -187,12 +195,13 @@ export default function App() {
           <button className="danger" onClick={() => { del(menu.id); setMenu(null); }}>Verwijderen</button></div>}
         {p && <aside>
           <div className="row"><h2>{full(p)}</h2><button onClick={() => setSel(undefined)}>✕</button></div>
+          <MediaPanel p={p} upd={upd} url={p.photo ? urls[p.photo] : undefined}/>
           <div className="actions">{([['parent', '+ Ouder'], ['child', '+ Kind'], ['partner', '+ Partner'], ['ex', '+ Ex']] as const).map(([k, l]) => <button key={k} onClick={() => rel(k, p.id)}>{l}</button>)}</div>
           {FIELDS.map(([k, l]) => <label key={k}>{l}<input key={p.id + k + (p[k] || '')} defaultValue={(p[k] as string) || ''} onBlur={e => e.target.value !== (p[k] || '') && upd(p.id, {[k]: e.target.value.trim()})}/></label>)}
           <label>Geslacht<select value={p.gender || ''} onChange={e => upd(p.id, {gender: (e.target.value || undefined) as Person['gender']})}><option value="">–</option><option value="m">Man</option><option value="f">Vrouw</option><option value="x">Anders</option></select></label>
           <label>Tags (komma-gescheiden)<input key={p.id + (p.tags || []).join()} defaultValue={(p.tags || []).join(', ')} onBlur={e => upd(p.id, {tags: e.target.value.split(',').map(s => s.trim()).filter(Boolean)})}/></label>
           <label>Biografie / notities<textarea key={p.id + (p.bio || '')} defaultValue={p.bio || ''} rows={5} onBlur={e => e.target.value !== (p.bio || '') && upd(p.id, {bio: e.target.value})}/></label>
-          <Events p={p} upd={upd}/><Sources p={p} upd={upd}/><h3>Familie</h3>
+          <Events p={p} upd={upd}/><Docs p={p} upd={upd}/><Sources p={p} upd={upd}/><h3>Familie</h3>
           <div className="links">{[['Vader', p.fatherId ? [p.fatherId] : []], ['Moeder', p.motherId ? [p.motherId] : []], ['Partner', p.partnerIds], ['Ex', p.exIds],
             ['Kinderen', all.filter(c => c.fatherId === p.id || c.motherId === p.id).map(c => c.id)]].map(([l, l2]) => (l2 as string[]).length > 0 &&
             <div key={l as string}><span>{l as string}</span>{(l2 as string[]).map(i => tree.people[i] && <button key={i} onClick={() => focus(i)}>{full(tree.people[i])}</button>)}</div>)}</div>

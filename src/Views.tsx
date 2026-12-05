@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import L from 'leaflet'; import 'leaflet/dist/leaflet.css';
-import type {Person} from './types'; import {full, yr} from './util';
+import type {Person} from './types'; import {full, yr} from './util'; import {uid} from './store'; import {putMedia, getMedia, resizeImage} from './media';
 type Upd = (id: string, patch: Partial<Person>) => void;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
@@ -61,4 +61,21 @@ export function Events({p, upd}: {p: Person; upd: Upd}) {
     <div className="evform"><input placeholder="Jaar/datum" value={e.date} onChange={a => setE({...e, date: a.target.value})}/><input placeholder="Titel" value={e.title} onChange={a => setE({...e, title: a.target.value})}/>
       <input placeholder="Plaats" value={e.place} onChange={a => setE({...e, place: a.target.value})}/>
       <button onClick={() => { if (e.title) { upd(p.id, {events: [...(p.events || []), {...e}]}); setE({date: '', title: '', place: ''}); } }}>+</button></div></>;
+}
+
+export function MediaPanel({p, upd, url}: {p: Person; upd: Upd; url?: string}) {
+  const pick = async (f?: File) => { if (!f) return; try { const b = await resizeImage(f); const id = uid(); await putMedia(id, b); upd(p.id, {photo: id}); } catch { alert('Deze foto kon niet worden verwerkt.'); } };
+  return <div className="media"><div className="avatar">{url ? <img src={url} alt=""/> : <span>{(p.first[0] || '?').toUpperCase()}</span>}</div>
+    <div className="mbtns"><label className="btn">{p.photo ? 'Foto wijzigen' : 'Profielfoto kiezen'}<input type="file" accept="image/*" hidden onChange={e => { pick(e.target.files?.[0]); e.target.value = ''; }}/></label>
+      {p.photo && <button onClick={() => upd(p.id, {photo: undefined})}>Foto verwijderen</button>}</div></div>;
+}
+
+export function Docs({p, upd}: {p: Person; upd: Upd}) {
+  const add = async (fs: FileList | null) => { if (!fs?.length) return; const n: {id: string; name: string; type: string}[] = [];
+    try { for (const f of Array.from(fs)) { const id = uid(); await putMedia(id, f); n.push({id, name: f.name, type: f.type}); } } catch { alert('Een bestand kon niet worden opgeslagen.'); }
+    if (n.length) upd(p.id, {docs: [...(p.docs || []), ...n]}); };
+  const open = async (id: string) => { const b = await getMedia(id); if (b) window.open(URL.createObjectURL(b), '_blank'); };
+  return <><h3>Documenten, foto's, pdf, video, audio</h3>{(p.docs || []).map(d => <div className="src" key={d.id}><button className="lnk" onClick={() => open(d.id)}>{d.name}</button>
+    <button onClick={() => upd(p.id, {docs: p.docs!.filter(x => x.id !== d.id)})}>✕</button></div>)}
+    <label className="btn">+ Bestanden toevoegen<input type="file" multiple hidden onChange={e => { add(e.target.files); e.target.value = ''; }}/></label></>;
 }
