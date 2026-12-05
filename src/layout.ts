@@ -24,7 +24,9 @@ export function layout(people: Person[], dir: Dir) {
     if (done.has(p.id)) return pos.get(p.id)!;
     const unit = [p, ...p.partnerIds.map(i => by.get(i)).filter((q): q is Person => !!q && !done.has(q.id))];
     unit.forEach(u => done.add(u.id));
-    const ch = [...new Set(unit.flatMap(u => kids.get(u.id) || []))].filter(c => !done.has(c.id));
+    // kinderen met een aangetrouwde partner (waarvan de ouders nog elders komen) staan het laatst, zodat lijnen niet kruisen
+    const outsider = (c: Person) => c.partnerIds.some(i => { const q = by.get(i); return !!q && !done.has(q.id) && !!hasPar(q); });
+    const ch = [...new Set(unit.flatMap(u => kids.get(u.id) || []))].filter(c => !done.has(c.id)).sort((x, y) => +outsider(x) - +outsider(y));
     const s0 = slot, xs = ch.map(place);
     let start = xs.length ? (Math.min(...xs) + Math.max(...xs)) / 2 - (unit.length - 1) / 2 : s0;
     start = Math.max(start, s0); unit.forEach((u, i) => pos.set(u.id, start + i));
