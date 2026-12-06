@@ -8,17 +8,21 @@ export function layout(people: Person[], dir: Dir) {
   people.forEach(c => [c.fatherId, c.motherId].forEach(a => {
     if (a && by.has(a)) { const l = kids.get(a) || []; if (!l.includes(c)) l.push(c); kids.set(a, l); }
   }));
-  // generaties: herhaal tot stabiel, zodat kinderen altijd onder beide ouders komen en partners op dezelfde rij staan
-  const gen = new Map<string, number>(people.map(p => [p.id, 0]));
-  for (let it = 0, ch = true; ch && it < people.length + 2; it++) {
-    ch = false;
-    people.forEach(p => {
-      let v = gen.get(p.id)!;
-      for (const a of [p.fatherId, p.motherId]) if (a && gen.has(a)) v = Math.max(v, gen.get(a)! + 1);
-      p.partnerIds.forEach(i => { if (gen.has(i)) v = Math.max(v, gen.get(i)!); });
-      if (v !== gen.get(p.id)) { gen.set(p.id, v); ch = true; }
-    });
-  }
+  // generaties: partners en broers/zussen staan op dezelfde rij; ouders komen zo dicht mogelijk boven hun kinderen
+  const uf = new Map<string, string>(people.map(p => [p.id, p.id]));
+  const find = (x: string): string => { while (uf.get(x) !== x) { uf.set(x, uf.get(uf.get(x)!)!); x = uf.get(x)!; } return x; };
+  const join = (a: string, b: string) => { if (uf.has(a) && uf.has(b)) uf.set(find(a), find(b)); };
+  people.forEach(p => p.partnerIds.forEach(i => join(p.id, i)));
+  kids.forEach(list => list.slice(1).forEach(c => join(list[0].id, c.id)));
+  const cls = new Set(people.map(p => find(p.id))), lv = new Map([...cls].map(c => [c, 0] as [string, number]));
+  const par = new Map<string, Set<string>>(), chd = new Map<string, Set<string>>();
+  const add = (m: Map<string, Set<string>>, k: string, v: string) => { if (!m.has(k)) m.set(k, new Set()); m.get(k)!.add(v); };
+  people.forEach(c => [c.fatherId, c.motherId].forEach(a => { if (a && by.has(a)) { const A = find(a), C = find(c.id); if (A !== C) { add(par, C, A); add(chd, A, C); } } }));
+  for (let it = 0, ch = true; ch && it < cls.size + 2; it++) { ch = false;   // zo ondiep mogelijk onder de ouders
+    par.forEach((ps, c) => ps.forEach(a => { if (lv.get(c)! < lv.get(a)! + 1) { lv.set(c, lv.get(a)! + 1); ch = true; } })); }
+  for (let it = 0, ch = true; ch && it < cls.size + 2; it++) { ch = false;   // ouders zo laag mogelijk, direct boven hun kinderen
+    chd.forEach((cs, a) => { const t = Math.min(...[...cs].map(c => lv.get(c)!)) - 1; if (t > lv.get(a)!) { lv.set(a, t); ch = true; } }); }
+  const gen = new Map(people.map(p => [p.id, lv.get(find(p.id))!] as [string, number]));
   const pos = new Map<string, number>(), done = new Set<string>(); let slot = 0;
   const place = (p: Person): number => {
     if (done.has(p.id)) return pos.get(p.id)!;
