@@ -23,11 +23,11 @@ export function layout(people: Person[], dir: Dir) {
   for (let it = 0, ch = true; ch && it < cls.size + 2; it++) { ch = false;   // ouders zo laag mogelijk, direct boven hun kinderen
     chd.forEach((cs, a) => { const t = Math.min(...[...cs].map(c => lv.get(c)!)) - 1; if (t > lv.get(a)!) { lv.set(a, t); ch = true; } }); }
   const gen = new Map(people.map(p => [p.id, lv.get(find(p.id))!] as [string, number]));
-  const pos = new Map<string, number>(), done = new Set<string>(); let slot = 0;
+  const pos = new Map<string, number>(), done = new Set<string>(), units: Person[][] = []; let slot = 0;
   const place = (p: Person): number => {
     if (done.has(p.id)) return pos.get(p.id)!;
     const unit = [p, ...p.partnerIds.map(i => by.get(i)).filter((q): q is Person => !!q && !done.has(q.id))];
-    unit.forEach(u => done.add(u.id));
+    unit.forEach(u => done.add(u.id)); units.push(unit);
     // kinderen met een aangetrouwde partner (waarvan de ouders nog elders komen) staan het laatst, zodat lijnen niet kruisen
     const outsider = (c: Person) => c.partnerIds.some(i => { const q = by.get(i); return !!q && !done.has(q.id) && !!hasPar(q); });
     const ch = [...new Set(unit.flatMap(u => kids.get(u.id) || []))].filter(c => !done.has(c.id)).sort((x, y) => +outsider(x) - +outsider(y));
@@ -39,6 +39,23 @@ export function layout(people: Person[], dir: Dir) {
   };
   const hasPar = (p: Person) => (p.fatherId && by.has(p.fatherId)) || (p.motherId && by.has(p.motherId));
   people.filter(p => !hasPar(p)).forEach(place); people.forEach(place);
+  // verfijnen: elke groep partners schuift zo dicht mogelijk naar het midden van zijn ouders/kinderen, zonder volgorde of afstand te verstoren
+  const mean = (a: number[]) => a.reduce((s, v) => s + v, 0) / a.length;
+  const pava = (t: number[]) => { const bl: {s: number; n: number}[] = [];
+    t.forEach(v => { bl.push({s: v, n: 1}); while (bl.length > 1 && bl[bl.length - 2].s / bl[bl.length - 2].n > bl[bl.length - 1].s / bl[bl.length - 1].n) { const b = bl.pop()!, a = bl.pop()!; bl.push({s: a.s + b.s, n: a.n + b.n}); } });
+    return bl.flatMap(b => Array<number>(b.n).fill(b.s / b.n)); };
+  const rows = new Map<number, Person[][]>();
+  units.forEach(u => { const g = gen.get(u[0].id)!; if (!rows.has(g)) rows.set(g, []); rows.get(g)!.push(u); });
+  rows.forEach(r => r.sort((a, b) => pos.get(a[0].id)! - pos.get(b[0].id)!));
+  for (let it = 0; it < 14; it++) {
+    const want = new Map<Person[], number>();
+    units.forEach(u => { const att: number[] = [];
+      u.forEach(m => { const ps = [m.fatherId, m.motherId].filter((a): a is string => !!a && pos.has(a)); if (ps.length) att.push(mean(ps.map(a => pos.get(a)!))); });
+      const ch = u.flatMap(m => kids.get(m.id) || []); if (ch.length) att.push(mean(ch.map(c => pos.get(c.id)!)));
+      if (att.length) want.set(u, mean(att) - (u.length - 1) / 2); });
+    rows.forEach(r => { let S = 0; const starts: number[] = [], t = r.map(u => { const v = (want.get(u) ?? pos.get(u[0].id)!) - S; starts.push(S); S += u.length; return v; });
+      pava(t).forEach((y, i) => { const cur = pos.get(r[i][0].id)!, nx = cur + .6 * (y + starts[i] - cur); r[i].forEach((m, k) => pos.set(m.id, nx + k)); }); });
+  }
   const out = new Map<string, {x: number; y: number}>();
   people.forEach(p => {
     const a = pos.get(p.id)!, d = gen.get(p.id)!;
