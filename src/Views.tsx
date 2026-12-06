@@ -26,7 +26,7 @@ export function MapView({people, sel, onSelect}: {people: Person[]; sel?: string
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution: '© OpenStreetMap'}).addTo(m);
     map.current = m; layer.current = L.layerGroup().addTo(m); return () => { m.remove(); }; }, []);
   const places = useMemo(() => { const m = new Map<string, {p: Person; k: string}[]>();
-    people.forEach(p => ([['b', p.birthPlace, 'geboren'], ['d', p.deathPlace, 'overleden'], ['r', p.residence, 'woont']] as const).forEach(([k, pl, lbl]) => {
+    people.forEach(p => ([['b', p.birthPlace, 'geboren'], ['d', p.deathPlace, 'overleden'], ['r', p.residence, p.death || p.deathPlace ? 'woonde' : 'woont']] as const).forEach(([k, pl, lbl]) => {
       if (pl && f[k]) m.set(pl, [...(m.get(pl) || []), {p, k: lbl}]); })); return m; }, [people, f]);
   useEffect(() => { let stop = false; (async () => { const g = {...geo};
     for (const pl of places.keys()) { if (stop) return; if (pl in g) continue;
@@ -36,7 +36,9 @@ export function MapView({people, sel, onSelect}: {people: Person[]; sel?: string
   useEffect(() => { const ly = layer.current!; ly.clearLayers();
     places.forEach((list, pl) => { const c = geo[pl]; if (!c) return;
       const d = document.createElement('div'); const h = document.createElement('b'); h.textContent = pl; d.append(h);
-      list.forEach(({p, k}) => { const b = document.createElement('div'); b.className = 'pp'; b.textContent = `${full(p)} (${k})`; b.onclick = () => onSelect(p.id); d.append(b); });
+      ['woont', 'woonde', 'geboren', 'overleden'].forEach(k => { const g = list.filter(x => x.k === k).sort((a, b) => full(a.p).localeCompare(full(b.p))); if (!g.length) return;
+        const t = document.createElement('div'); t.className = 'ph'; t.textContent = k[0].toUpperCase() + k.slice(1); d.append(t);
+        const ul = document.createElement('ul'); g.forEach(({p}) => { const li = document.createElement('li'); li.className = 'pp'; li.textContent = full(p); li.onclick = () => onSelect(p.id); ul.append(li); }); d.append(ul); });
       L.circleMarker(c, {radius: 6 + Math.min(10, list.length), color: '#3b6cf6', fillOpacity: .6}).bindPopup(d).addTo(ly); }); }, [places, geo]);
   useEffect(() => { const p = people.find(x => x.id === sel); if (!p) return;
     const c = [p.residence, p.birthPlace, p.deathPlace].map(x => x && geo[x]).find(Boolean); if (c) map.current?.flyTo(c, 7); }, [sel]);
