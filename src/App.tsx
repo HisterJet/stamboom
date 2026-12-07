@@ -112,7 +112,7 @@ export default function App() {
     const fam = [...g.entries()].map(([k, {ps, ks}]) => { const P = ps.map(pos), K = ks.map(pos);
       const ax = P.reduce((s, z) => s + z.x, 0) / P.length + W / 2, ay = P.reduce((s, z) => s + z.y, 0) / P.length + H / 2;
       const pe = v ? Math.max(...P.map(z => z.y)) + H : Math.max(...P.map(z => z.x)) + W, ke = v ? Math.min(...K.map(z => z.y)) : Math.min(...K.map(z => z.x));
-      const along = K.map(z => v ? z.x + W / 2 : z.y + H / 2), a0 = v ? ax : ay;
+      const a0 = v ? ax : ay, along = K.map(z => { const c = v ? z.x + W / 2 : z.y + H / 2; return Math.abs(c - a0) <= 24 ? a0 : c; });  // bijna recht onder de ouders: dan een rechte lijn
       return {k, P, K, ax, ay, pe, ke, along, mid: ke > pe + 20 ? pe + (ke - pe) / 2 : pe + 20, i0: Math.min(...along, a0), i1: Math.max(...along, a0), c: 0};
     });
     // elke familie krijgt een eigen "baan" voor de dwarslijn, zodat dwarslijnen van verschillende gezinnen nooit over elkaar heen lopen
