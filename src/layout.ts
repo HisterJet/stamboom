@@ -47,11 +47,14 @@ export function layout(people: Person[], dir: Dir) {
   const rows = new Map<number, Person[][]>();
   units.forEach(u => { const g = gen.get(u[0].id)!; if (!rows.has(g)) rows.set(g, []); rows.get(g)!.push(u); });
   rows.forEach(r => r.sort((a, b) => pos.get(a[0].id)! - pos.get(b[0].id)!));
-  // gewenste startpositie: een groep met kinderen hangt precies in het midden boven die kinderen; zonder kinderen staat hij onder zijn ouders
-  const target = (u: Person[]) => {
-    const ch = u.flatMap(m => kids.get(m.id) || []); if (ch.length) return mean(ch.map(c => pos.get(c.id)!)) - (u.length - 1) / 2;
-    const att: number[] = []; u.forEach(m => { const ps = [m.fatherId, m.motherId].filter((a): a is string => !!a && pos.has(a)); if (ps.length) att.push(mean(ps.map(a => pos.get(a)!))); });
-    return att.length ? mean(att) - (u.length - 1) / 2 : undefined; };
+  // gewenste startpositie van een groep (positie van de eerste persoon). Alles wordt op de persoon zelf uitgelijnd, zodat er geen drift ontstaat:
+  // met kinderen: precies in het midden boven de kinderen; zonder kinderen: onder de ouders
+  const target = (u: Person[]) => { const t: number[] = [], seenC = new Set<string>();
+    u.forEach(m => (kids.get(m.id) || []).forEach(c => { if (seenC.has(c.id)) return; seenC.add(c.id);
+      const off = u.map((x, i) => (x.id === c.fatherId || x.id === c.motherId) ? i : -1).filter(i => i >= 0); t.push(pos.get(c.id)! - mean(off)); }));
+    if (t.length) return mean(t);
+    u.forEach((m, i) => { const ps = [m.fatherId, m.motherId].filter((a): a is string => !!a && pos.has(a)); if (ps.length) t.push(mean(ps.map(a => pos.get(a)!)) - i); });
+    return t.length ? mean(t) : undefined; };
   // sorteersleutel: broers/zussen hebben dezelfde ouders en blijven dus bij elkaar; zonder ouders telt het midden van de kinderen
   const okey = (u: Person[]) => { const ps = u.flatMap(m => [m.fatherId, m.motherId].filter((a): a is string => !!a && pos.has(a)));
     if (ps.length) return mean(ps.map(a => pos.get(a)!)); const ch = u.flatMap(m => kids.get(m.id) || []); return ch.length ? mean(ch.map(c => pos.get(c.id)!)) : pos.get(u[0].id)!; };
@@ -69,9 +72,10 @@ export function layout(people: Person[], dir: Dir) {
     const r = rows.get(g)!; r.forEach(flip); const k = new Map(r.map(u => [u, okey(u)] as [Person[], number]));
     r.sort((a, b) => k.get(a)! - k.get(b)! || pos.get(a[0].id)! - pos.get(b[0].id)!); solve(r, 1); });
   for (let it = 0; it < 30; it++) rows.forEach(r => solve(r, .6));
+  const mn = Math.min(...pos.values(), 0);   // altijd links bovenaan beginnen, ook als de verfijning iets verschoof
   const out = new Map<string, {x: number; y: number}>();
   people.forEach(p => {
-    const a = pos.get(p.id)!, d = gen.get(p.id)!;
+    const a = pos.get(p.id)! - mn, d = gen.get(p.id)!;
     out.set(p.id, dir === 'v' ? {x: a * (W + 28), y: d * (H + 90)} : {x: d * (W + 90), y: a * (H + 26)});
   });
   return out;
