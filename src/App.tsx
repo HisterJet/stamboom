@@ -31,7 +31,7 @@ export default function App() {
     mode === 'anc' ? up(anchor) : mode === 'desc' ? down(anchor) : branch(anchor);
     return all.filter(p => s.has(p.id));
   }, [tree, mode, anchor]);
-  const pickMode = (m: Mode) => { setMode(m); if (m !== 'all') setAnchor(sel ?? anchor); };
+  const pickMode = (m: Mode) => { setMode(m); setAnchor(m === 'all' ? undefined : sel); };   // zonder gekozen persoon: eerst een persoon aanklikken
   const placed = useMemo(() => { const l = layout(vis, dir), fixed = new Set<string>();
     vis.forEach(p => { if (p.x != null && p.y != null) { l.set(p.id, {x: p.x, y: p.y}); fixed.add(p.id); } });
     return separate(l, fixed, dir); }, [vis, dir]);
@@ -83,7 +83,7 @@ export default function App() {
     for (const p of Object.values(t.people)) if (p.id !== id) P[p.id] = {...p, fatherId: p.fatherId === id ? undefined : p.fatherId, motherId: p.motherId === id ? undefined : p.motherId,
       partnerIds: p.partnerIds.filter(x => x !== id), exIds: p.exIds.filter(x => x !== id)};
     return {people: P}; }); setSel(undefined); };
-  const focus = (id: string) => { setSel(id); setQ(''); const r = svg.current!.getBoundingClientRect(), p = pos(tree.people[id]);
+  const focus = (id: string) => { setSel(id); setQ(''); if (mode !== 'all' && !anchor) setAnchor(id); const r = svg.current!.getBoundingClientRect(), p = pos(tree.people[id]);
     setView(v => ({...v, x: r.width / 2 - (p.x + W / 2) * v.k, y: r.height / 2 - (p.y + H / 2) * v.k})); };
   const reflow = () => commit(t => ({people: Object.fromEntries(Object.values(t.people).map(p => [p.id, {...p, x: undefined, y: undefined}]))}));
   const world = (cx: number, cy: number) => { const r = svg.current!.getBoundingClientRect(); return {x: (cx - r.left - view.x) / view.k, y: (cy - r.top - view.y) / view.k}; };
@@ -92,7 +92,7 @@ export default function App() {
   const down = (e: React.PointerEvent) => {
     setMenu(null); if (e.button !== 0) return; const id = idAt(e);
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
-    if (id && !space.current) { const o = pos(tree.people[id]); act.current = {t: 'n', id, sx: e.clientX, sy: e.clientY, ox: o.x, oy: o.y, m: false}; setSel(id); }
+    if (id && !space.current) { const o = pos(tree.people[id]); act.current = {t: 'n', id, sx: e.clientX, sy: e.clientY, ox: o.x, oy: o.y, m: false}; setSel(id); if (mode !== 'all' && !anchor) setAnchor(id); }
     else act.current = {t: 'p', sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y};
   };
   const move = (e: React.PointerEvent) => {
@@ -164,8 +164,10 @@ export default function App() {
         <div className="search"><input placeholder="Zoek op naam, plaats, jaar, beroep, tag…" value={q} onChange={e => setQ(e.target.value)}/>
           {hits.length > 0 && <div className="pop">{hits.map(h => <button key={h.id} onClick={() => focus(h.id)}>{full(h)} <i>{years(h)}</i></button>)}</div>}</div>
         <div className="seg">{([['all', 'Hele familie'], ['anc', 'Voorouders'], ['desc', 'Nakomelingen'], ['branch', 'Tak']] as [Mode, string][]).map(([m, l]) =>
-          <button key={m} className={mode === m ? 'on' : ''} onClick={() => pickMode(m)} title={m !== 'all' && !sel ? 'Selecteer eerst een persoon' : ''}>{l}</button>)}</div>
-        {mode !== 'all' && anchor && tree.people[anchor] && <span className="chip" title="Filter wordt ook gebruikt bij de export van de huidige weergave">{full(tree.people[anchor])} <button onClick={() => pickMode('all')}>✕</button></span>}
+          <button key={m} className={mode === m ? 'on' : ''} onClick={() => pickMode(m)} title={m === 'all' ? '' : 'Toont de gekozen persoon (eerst aanklikken) met ' + (m === 'anc' ? 'zijn/haar voorouders' : m === 'desc' ? 'alle nakomelingen' : 'partner en alle nakomelingen met hun partners')}>{l}</button>)}</div>
+        {mode !== 'all' && <span className="chip">{anchor && tree.people[anchor]
+          ? <>{{anc: 'Voorouders', desc: 'Nakomelingen', branch: 'Tak'}[mode]} van {full(tree.people[anchor])} · {vis.length} personen</>
+          : <>Klik op een persoon om te kiezen</>} <button onClick={() => pickMode('all')} title="Filter uitzetten">✕</button></span>}
         <div className="seg"><button className={dir === 'v' ? 'on' : ''} onClick={() => { setDir('v'); reflow(); }}>Verticaal</button><button className={dir === 'h' ? 'on' : ''} onClick={() => { setDir('h'); reflow(); }}>Horizontaal</button></div>
         <button onClick={reflow}>Herindelen</button><button onClick={undo}>↶</button><button onClick={redo}>↷</button>
         <button onClick={() => setStats(true)}>Statistieken</button><select className="exp" value="" onChange={e => { ({zip: () => exportZip(), json: () => exportJson(), ged: () => exportGed(), vzip: () => exportZip(true), vjson: () => exportJson(true), vged: () => exportGed(true), svg: exportSvg, png: exportPng, pdf: exportPdf} as Record<string, () => void>)[e.target.value]?.(); }}>
