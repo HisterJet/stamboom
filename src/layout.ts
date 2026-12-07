@@ -47,10 +47,10 @@ export function layout(people: Person[], dir: Dir) {
   const rows = new Map<number, Person[][]>();
   units.forEach(u => { const g = gen.get(u[0].id)!; if (!rows.has(g)) rows.set(g, []); rows.get(g)!.push(u); });
   rows.forEach(r => r.sort((a, b) => pos.get(a[0].id)! - pos.get(b[0].id)!));
-  // gewenste startpositie van een groep: midden van alle ouders en kinderen
-  const target = (u: Person[]) => { const att: number[] = [];
-    u.forEach(m => { const ps = [m.fatherId, m.motherId].filter((a): a is string => !!a && pos.has(a)); if (ps.length) att.push(mean(ps.map(a => pos.get(a)!))); });
-    const ch = u.flatMap(m => kids.get(m.id) || []); if (ch.length) att.push(mean(ch.map(c => pos.get(c.id)!)));
+  // gewenste startpositie: een groep met kinderen hangt precies in het midden boven die kinderen; zonder kinderen staat hij onder zijn ouders
+  const target = (u: Person[]) => {
+    const ch = u.flatMap(m => kids.get(m.id) || []); if (ch.length) return mean(ch.map(c => pos.get(c.id)!)) - (u.length - 1) / 2;
+    const att: number[] = []; u.forEach(m => { const ps = [m.fatherId, m.motherId].filter((a): a is string => !!a && pos.has(a)); if (ps.length) att.push(mean(ps.map(a => pos.get(a)!))); });
     return att.length ? mean(att) - (u.length - 1) / 2 : undefined; };
   // sorteersleutel: broers/zussen hebben dezelfde ouders en blijven dus bij elkaar; zonder ouders telt het midden van de kinderen
   const okey = (u: Person[]) => { const ps = u.flatMap(m => [m.fatherId, m.motherId].filter((a): a is string => !!a && pos.has(a)));
@@ -68,7 +68,7 @@ export function layout(people: Person[], dir: Dir) {
   for (let it = 0; it < 8; it++) (it % 2 ? [...order].reverse() : order).forEach(g => {   // volgorde per rij verbeteren (minder kruisingen)
     const r = rows.get(g)!; r.forEach(flip); const k = new Map(r.map(u => [u, okey(u)] as [Person[], number]));
     r.sort((a, b) => k.get(a)! - k.get(b)! || pos.get(a[0].id)! - pos.get(b[0].id)!); solve(r, 1); });
-  for (let it = 0; it < 14; it++) rows.forEach(r => solve(r, .6));
+  for (let it = 0; it < 30; it++) rows.forEach(r => solve(r, .6));
   const out = new Map<string, {x: number; y: number}>();
   people.forEach(p => {
     const a = pos.get(p.id)!, d = gen.get(p.id)!;
