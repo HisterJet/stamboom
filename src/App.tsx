@@ -1,17 +1,17 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {useTree, uid, clean} from './store';
 import {layout, separate, W, H, Dir} from './layout';
-import type {Person} from './types';
+import type {Person, Tree} from './types';
 import {full, yr, years} from './util'; import {toGedcom, fromGedcom} from './gedcom'; import {Timeline, MapView, Sources, Events, MediaPanel, Docs} from './Views'; import {getMedia} from './media'; import {makeBackup, readBackup} from './backup';
 
-type Mode = 'all' | 'anc' | 'desc';
+type Mode = 'all' | 'anc' | 'desc' | 'branch';
 const FIELDS: [keyof Person, string][] = [['first', 'Voornaam *'], ['last', 'Achternaam *'], ['middle', 'Tweede naam'], ['prefix', 'Tussenvoegsel'], ['nick', 'Bijnaam'],
   ['birth', 'Geboortedatum / -jaar'], ['birthPlace', 'Geboorteplaats'], ['death', 'Overlijdensdatum / -jaar'], ['deathPlace', 'Overlijdensplaats'], ['job', 'Beroep'], ['residence', 'Woonplaats'], ['nationality', 'Nationaliteit']];
 
 export default function App() {
   const {tree, commit, undo, redo} = useTree();
   const [sel, setSel] = useState<string>();
-  const [mode, setMode] = useState<Mode>('all'); const [dir, setDir] = useState<Dir>('v');
+  const [mode, setMode] = useState<Mode>('all'); const [anchor, setAnchor] = useState<string>(); const [dir, setDir] = useState<Dir>('v');
   const [view, setView] = useState({x: 300, y: 120, k: 1});
   const [menu, setMenu] = useState<{x: number; y: number; id: string} | null>(null);
   const [q, setQ] = useState(''); const [stats, setStats] = useState(false); const [urls, setUrls] = useState<Record<string, string>>({}); const [tab, setTab] = useState<'tree' | 'map' | 'time'>('tree');
@@ -20,14 +20,18 @@ export default function App() {
   const svg = useRef<SVGSVGElement>(null); const space = useRef(false); const act = useRef<any>(null);
 
   const all = useMemo(() => Object.values(tree.people), [tree]);
-  const vis = useMemo(() => {
-    if (mode === 'all' || !sel || !tree.people[sel]) return all;
-    const s = new Set([sel]);
-    const up = (id: string) => { const p = tree.people[id]; [p?.fatherId, p?.motherId].forEach(a => { if (a && !s.has(a)) { s.add(a); up(a); } }); };
+  const vis = useMemo(() => {   // filter op voorouders, nakomelingen of een hele tak, vastgezet op de persoon die je koos
+    if (mode === 'all' || !anchor || !tree.people[anchor]) return all;
+    const s = new Set([anchor]), seen = new Set<string>();
+    const up = (id: string) => { const p = tree.people[id]; [p?.fatherId, p?.motherId].forEach(a => { if (a && tree.people[a] && !s.has(a)) { s.add(a); up(a); } }); };
     const down = (id: string) => all.forEach(c => { if ((c.fatherId === id || c.motherId === id) && !s.has(c.id)) { s.add(c.id); down(c.id); } });
-    mode === 'anc' ? up(sel) : down(sel);
+    // tak = deze persoon + partner(s) + alle nakomelingen, steeds met hun partners
+    const branch = (id: string) => { if (seen.has(id)) return; seen.add(id); const grp = [id, ...(tree.people[id]?.partnerIds || [])].filter(x => tree.people[x]); grp.forEach(x => s.add(x));
+      all.forEach(c => { if (grp.some(x => c.fatherId === x || c.motherId === x)) { s.add(c.id); branch(c.id); } }); };
+    mode === 'anc' ? up(anchor) : mode === 'desc' ? down(anchor) : branch(anchor);
     return all.filter(p => s.has(p.id));
-  }, [tree, mode, sel]);
+  }, [tree, mode, anchor]);
+  const pickMode = (m: Mode) => { setMode(m); if (m !== 'all') setAnchor(sel ?? anchor); };
   const placed = useMemo(() => { const l = layout(vis, dir), fixed = new Set<string>();
     vis.forEach(p => { if (p.x != null && p.y != null) { l.set(p.id, {x: p.x, y: p.y}); fixed.add(p.id); } });
     return separate(l, fixed, dir); }, [vis, dir]);
@@ -129,9 +133,10 @@ export default function App() {
         : `M${ax},${ay}H${c}M${c},${i0}V${i1}` + K.map((z, i) => `M${c},${along[i]}H${z.x}`).join('');
       return {k, d, show: [...P, ...K].some(inView)}; }); };
   const dl = (n: string, b: Blob) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = n; a.click(); };
-  const exportJson = () => dl('stamboom.json', new Blob([JSON.stringify(tree, null, 2)], {type: 'application/json'}));
-  const exportZip = () => { makeBackup(tree).then(b => dl('stamboom-backup.zip', b)).catch(() => alert('Back-up maken is mislukt.')); };
-  const exportGed = () => dl('stamboom.ged', new Blob([toGedcom(vis)], {type: 'text/plain'}));
+  const sub = (): Tree => clean({people: Object.fromEntries(vis.map(p => [p.id, p]))});   // alleen de personen van de huidige weergave/tak
+  const exportJson = (v = false) => dl(v ? 'stamboom-tak.json' : 'stamboom.json', new Blob([JSON.stringify(v ? sub() : tree, null, 2)], {type: 'application/json'}));
+  const exportZip = (v = false) => { makeBackup(v ? sub() : tree).then(b => dl(v ? 'stamboom-tak-backup.zip' : 'stamboom-backup.zip', b)).catch(() => alert('Back-up maken is mislukt.')); };
+  const exportGed = (v = false) => dl(v ? 'stamboom-tak.ged' : 'stamboom.ged', new Blob([toGedcom(v ? Object.values(sub().people) : all)], {type: 'text/plain'}));
   const svgStr = () => { if (!vis.length) return ''; const ps = vis.map(pos);
     const x0 = Math.min(...ps.map(o => o.x)) - 30, y0 = Math.min(...ps.map(o => o.y)) - 30, w = Math.max(...ps.map(o => o.x)) + W + 30 - x0, h = Math.max(...ps.map(o => o.y)) + H + 30 - y0;
     const esc = (t: string) => t.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]!));
@@ -158,11 +163,15 @@ export default function App() {
         <div className="seg">{([['tree', 'Boom'], ['map', 'Kaart'], ['time', 'Tijdlijn']] as const).map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
         <div className="search"><input placeholder="Zoek op naam, plaats, jaar, beroep, tag…" value={q} onChange={e => setQ(e.target.value)}/>
           {hits.length > 0 && <div className="pop">{hits.map(h => <button key={h.id} onClick={() => focus(h.id)}>{full(h)} <i>{years(h)}</i></button>)}</div>}</div>
-        <div className="seg">{([['all', 'Hele familie'], ['anc', 'Voorouders'], ['desc', 'Nakomelingen']] as [Mode, string][]).map(([m, l]) =>
-          <button key={m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m !== 'all' && !sel ? 'Selecteer eerst een persoon' : ''}>{l}</button>)}</div>
+        <div className="seg">{([['all', 'Hele familie'], ['anc', 'Voorouders'], ['desc', 'Nakomelingen'], ['branch', 'Tak']] as [Mode, string][]).map(([m, l]) =>
+          <button key={m} className={mode === m ? 'on' : ''} onClick={() => pickMode(m)} title={m !== 'all' && !sel ? 'Selecteer eerst een persoon' : ''}>{l}</button>)}</div>
+        {mode !== 'all' && anchor && tree.people[anchor] && <span className="chip" title="Filter wordt ook gebruikt bij de export van de huidige weergave">{full(tree.people[anchor])} <button onClick={() => pickMode('all')}>✕</button></span>}
         <div className="seg"><button className={dir === 'v' ? 'on' : ''} onClick={() => { setDir('v'); reflow(); }}>Verticaal</button><button className={dir === 'h' ? 'on' : ''} onClick={() => { setDir('h'); reflow(); }}>Horizontaal</button></div>
         <button onClick={reflow}>Herindelen</button><button onClick={undo}>↶</button><button onClick={redo}>↷</button>
-        <button onClick={() => setStats(true)}>Statistieken</button><select className="exp" value="" onChange={e => { ({zip: exportZip, json: exportJson, ged: exportGed, svg: exportSvg, png: exportPng, pdf: exportPdf} as Record<string, () => void>)[e.target.value]?.(); }}><option value="" disabled>Exporteer…</option><option value="zip">Back-up met foto's (ZIP)</option><option value="json">JSON (alleen gegevens)</option><option value="ged">GEDCOM</option><option value="svg">SVG</option><option value="png">PNG</option><option value="pdf">PDF</option></select>
+        <button onClick={() => setStats(true)}>Statistieken</button><select className="exp" value="" onChange={e => { ({zip: () => exportZip(), json: () => exportJson(), ged: () => exportGed(), vzip: () => exportZip(true), vjson: () => exportJson(true), vged: () => exportGed(true), svg: exportSvg, png: exportPng, pdf: exportPdf} as Record<string, () => void>)[e.target.value]?.(); }}>
+          <option value="" disabled>Exporteer…</option>
+          <optgroup label="Hele stamboom"><option value="zip">Back-up met foto's (ZIP)</option><option value="json">JSON (alleen gegevens)</option><option value="ged">GEDCOM</option></optgroup>
+          <optgroup label="Huidige weergave / tak"><option value="vzip">Back-up met foto's (ZIP)</option><option value="vjson">JSON</option><option value="vged">GEDCOM</option><option value="svg">SVG</option><option value="png">PNG</option><option value="pdf">PDF</option></optgroup></select>
         <label className="btn">Importeer<input type="file" accept=".json,.ged,.zip" hidden onChange={e => { importFile(e.target.files?.[0]); e.target.value = ''; }}/></label>
         <button onClick={() => setDark(!dark)}>{dark ? '☀' : '☾'}</button>
       </header>
